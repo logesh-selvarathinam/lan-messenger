@@ -32,7 +32,7 @@ python src/main.py
 
 ## Build the Android APK
 **GitHub (easiest):** push this folder to a GitHub repo. The `Build APK` workflow runs and
-the APK appears under **Actions → latest run → Artifacts → lan-messenger-apk**.
+the APK is published under **Releases** (right side of the repo page) as `lan-messenger.apk`.
 
 **Locally:** `pip install "flet[all]==1.1.4"` and then run `flet build apk`.
 

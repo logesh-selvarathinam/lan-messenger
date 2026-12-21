@@ -5,17 +5,20 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   apk:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -29,7 +32,16 @@ jobs:
           PYTHONUTF8: "1"
         run: flet build apk --yes --verbose
 
-      - uses: actions/upload-artifact@v4
+      - name: Rename APK
+        run: |
+          ls -la build/apk
+          cp "$(ls build/apk/*.apk | head -1)" lan-messenger.apk
+
+      # Published as a GitHub Release (does not use Actions artifact storage)
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
         with:
-          name: lan-messenger-apk
-          path: build/apk
+          tag_name: build-${{ github.run_number }}
+          name: LAN Messenger (build ${{ github.run_number }})
+          make_latest: true
+          files: lan-messenger.apk
