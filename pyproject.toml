@@ -1,0 +1,30 @@
+[project]
+name = "lan-messenger"
+version = "1.0.0"
+description = "Chat and share photos with devices on the same Wi-Fi - no internet, no server"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "flet==1.1.4"
+]
+
+[dependency-groups]
+dev = [
+    "flet-cli==1.1.4",
+    "flet-desktop==1.1.4",
+]
+
+[tool.flet]
+org = "com.nandhini"
+product = "LAN Messenger"
+company = "Nandhini"
+copyright = "Copyright (C) 2026 Nandhini"
+
+[tool.flet.app]
+path = "src"
+
+[tool.flet.android.permission]
+"android.permission.INTERNET" = true
+"android.permission.ACCESS_NETWORK_STATE" = true
+"android.permission.ACCESS_WIFI_STATE" = true
+"android.permission.CHANGE_WIFI_MULTICAST_STATE" = true
