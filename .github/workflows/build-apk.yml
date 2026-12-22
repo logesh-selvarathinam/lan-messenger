@@ -3,6 +3,7 @@ name: Build APK
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md"]
   workflow_dispatch:
 
 permissions:
@@ -11,6 +12,10 @@ permissions:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@v5
 
@@ -23,25 +28,41 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL /usr/local/lib/node_modules /usr/share/swift || true
+          df -h /
+
       - name: Install Flet CLI
         run: pip install "flet[all]==1.1.4"
 
+      # Signed with the same key every build, so new APKs install over the old app.
+      # One APK per CPU type: arm64 for modern phones, armeabi-v7a for older 32-bit phones.
       - name: Build APK
-        env:
-          PYTHONIOENCODING: utf-8
-          PYTHONUTF8: "1"
-        run: flet build apk --yes --verbose
-
-      - name: Rename APK
         run: |
+          flet build apk --yes --verbose --split-per-abi --arch arm64-v8a armeabi-v7a \
+            --compile-app --compile-packages --cleanup-app \
+            --build-number ${{ github.run_number }}
           ls -la build/apk
-          cp "$(ls build/apk/*.apk | head -1)" lan-messenger.apk
+        env:
+          GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx3g -Dorg.gradle.workers.max=2"
+          FLET_ANDROID_SIGNING_KEY_STORE: ${{ github.workspace }}/android/upload.jks
+          FLET_ANDROID_SIGNING_KEY_ALIAS: upload
+          FLET_ANDROID_SIGNING_KEY_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'xG2WTbDE1QZyWrsDfQHuWpWH' }}
+          FLET_ANDROID_SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'xG2WTbDE1QZyWrsDfQHuWpWH' }}
 
-      # Published as a GitHub Release (does not use Actions artifact storage)
+      - name: Check APK signature
+        run: |
+          APKSIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -1)
+          for f in build/apk/*.apk; do "$APKSIGNER" verify --print-certs "$f" | head -3; done
+
       - name: Publish release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: build-${{ github.run_number }}
-          name: LAN Messenger (build ${{ github.run_number }})
-          make_latest: true
-          files: lan-messenger.apk
+        run: |
+          TAG="build-${{ github.run_number }}"
+          cp build/apk/*arm64-v8a*.apk "LanMessenger-${TAG}.apk"
+          cp build/apk/*armeabi-v7a*.apk "LanMessenger-${TAG}-32bit-older-phones.apk"
+          gh release create "$TAG" "LanMessenger-${TAG}.apk" "LanMessenger-${TAG}-32bit-older-phones.apk" \
+            --title "LAN Messenger ${TAG}" --latest --notes "Install LanMessenger-${TAG}.apk on your phone."
+        env:
+          GH_TOKEN: ${{ github.token }}
