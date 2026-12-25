@@ -66,4 +66,4 @@ jobs:
           for old in $(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep -i -E 'windows\.zip$|setup.*\.exe$' || true); do
             gh release delete-asset "$TAG" "$old" --yes --repo "$GITHUB_REPOSITORY"
           done
-          gh release upload "$TAG" "dist/LanMessenger-Setup-${TAG}.exe" --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" dist/LanMessenger-Setup-*.exe --clobber --repo "$GITHUB_REPOSITORY"
