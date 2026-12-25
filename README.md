@@ -33,15 +33,11 @@ No internet, no server and no account. Everything goes straight from one device 
 | Offline | No hello for 16 seconds, or a "bye" when the app closes |
 
 ## Run on Windows
-1. Install Python 3.10 or newer (tick "Add to PATH").
-2. Double-click `run-on-pc.bat`. The first run installs Flet, so it takes a minute.
+1. Download `LanMessenger-build-N-windows.zip` from **Releases**.
+2. Unzip it anywhere (e.g. Documents) and double-click `lan_messenger.exe`.
 3. When Windows Firewall asks, allow **Private networks**.
 
-Or from a terminal:
-```
-pip install -r requirements.txt
-python src/main.py
-```
+Or run from source: `pip install -r requirements.txt` then `python src/main.py`.
 
 ## Build the Android APK
 **GitHub (easiest):** push this folder to a GitHub repo. The `Build APK` workflow runs and

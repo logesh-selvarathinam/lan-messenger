@@ -91,3 +91,10 @@ jobs:
       - name: Remove signing key
         if: always()
         run: rm -rf "$RUNNER_TEMP/keys"
+
+  # PC version, added to the same release
+  windows:
+    needs: apk
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      tag: build-${{ github.run_number }}

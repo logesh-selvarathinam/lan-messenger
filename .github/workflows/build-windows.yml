@@ -1,0 +1,58 @@
+name: Build Windows app
+
+# Builds the Windows PC version and adds it to a release as LanMessenger-<tag>-windows.zip.
+# Runs automatically after each APK release, or by pushing to the build-windows branch
+# (adds the PC version to the latest release).
+
+on:
+  push:
+    branches: [build-windows]
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Which release
+        run: |
+          TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName); fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "BUILD = ${TAG##*-}" > src/build_info.py
+          cat src/build_info.py
+
+      - name: Install Flet CLI
+        run: pip install "flet[all]==1.1.4"
+
+      - name: Build Windows app
+        run: |
+          flet build windows --yes --verbose --build-number "${TAG##*-}"
+          ls -la build/windows
+
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path build/windows/* -DestinationPath "LanMessenger-$env:TAG-windows.zip"
+
+      - name: Add to release
+        run: gh release upload "$TAG" "LanMessenger-$TAG-windows.zip" --clobber --repo "$GITHUB_REPOSITORY"
