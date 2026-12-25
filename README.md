@@ -8,7 +8,7 @@ No internet, no server and no account. Everything goes straight from one device 
 - Finds devices on the Wi-Fi automatically and shows who is online
 - One-to-one chats and an **Everyone** group chat
 - Send **anything**: photos, videos, PDFs, documents, APKs... up to 2 GB per file, with a progress bar
-- Open or share/save received files straight from the chat
+- **Nothing is stored**: chats disappear when you close the app; received files are saved only when you tap **Save**
 - **End-to-end encryption** (X25519 + AES-256-GCM) with one-time device verification by safety code
 - Blocks a device if its security key changes (someone pretending to be it)
 - **In-app updates**: the app offers new versions itself
@@ -57,6 +57,7 @@ the APK is published under **Releases** (right side of the repo page): install `
 - Use **Add device by IP** (link icon at the top). Find the IP under the app title on the other device.
 - Turn mobile data off on the phone while testing, so it isn't using a different network.
 
-## Where data is kept
-- PC: `C:\Users\<you>\.lan-messenger\`
-- Android: inside the app's private storage
+## What is kept on the device
+Only your name, this device's encryption key and the list of devices you verified.
+No chat history. Received files wait in a temporary folder that is wiped every time the app
+starts or closes, unless you tap **Save**.

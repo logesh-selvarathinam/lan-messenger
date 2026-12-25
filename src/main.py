@@ -1,6 +1,8 @@
 """
 LAN Messenger - chat and share photos, videos, PDFs and any file with every device on the same Wi-Fi.
-No internet, no server, no account. Works like IP Messenger.
+No internet, no server, no account, no chat history. Works like IP Messenger.
+Messages live only while the app is open. Received files are kept in a temporary folder
+(wiped on every start and exit) and are saved only when you tap Save.
 Everything is end-to-end encrypted (X25519 + AES-256-GCM) between verified devices.
 
 Run on PC:     flet run src/main.py      (or: python src/main.py)
@@ -32,16 +34,18 @@ SEED = ft.Colors.INDIGO
 
 # ---------------- storage ----------------
 DATA_DIR = Path(os.getenv("FLET_APP_STORAGE_DATA") or (Path.home() / ".lan-messenger"))
-HIST_DIR = DATA_DIR / "history"
 ON_ANDROID = installer.available()
-# received files: PC -> Downloads\LAN Messenger, phone -> inside the app (open / share / save from the chat)
-if ON_ANDROID or not (Path.home() / "Downloads").is_dir():
-    FILES_DIR = DATA_DIR / "files"
-else:
-    FILES_DIR = Path.home() / "Downloads" / "LAN Messenger"
-SENT_DIR = DATA_DIR / "sent"
-for d in (DATA_DIR, HIST_DIR, FILES_DIR, SENT_DIR):
-    d.mkdir(parents=True, exist_ok=True)
+# received files wait here until you tap Save; wiped on every start and exit
+TEMP_DIR = DATA_DIR / "temp"
+
+
+def wipe_temp():
+    shutil.rmtree(TEMP_DIR, ignore_errors=True)
+    TEMP_DIR.mkdir(parents=True, exist_ok=True)
+
+
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+wipe_temp()
 
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".heif"}
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".3gp", ".m4v"}
@@ -114,24 +118,21 @@ def file_icon(name: str, kind: str):
 
 
 class History:
-    """Chat history, one JSON file per chat (peer id or 'everyone')."""
+    """Chat messages for this session only: kept in memory, never written to disk."""
 
     def __init__(self):
-        self._cache: dict[str, list] = {}
+        self._chats: dict[str, list] = {}
 
     def get(self, chat: str) -> list:
-        if chat not in self._cache:
-            self._cache[chat] = load_json(HIST_DIR / f"{safe_name(chat)}.json", [])
-        return self._cache[chat]
+        return self._chats.setdefault(chat, [])
 
     def add(self, chat: str, msg: dict):
         msgs = self.get(chat)
         msgs.append(msg)
-        del msgs[:-500]                       # keep last 500 per chat
-        save_json(HIST_DIR / f"{safe_name(chat)}.json", msgs)
+        del msgs[:-300]
 
     def save(self, chat: str):
-        save_json(HIST_DIR / f"{safe_name(chat)}.json", self.get(chat))
+        pass
 
 
 def fmt_time(ts: float) -> str:
@@ -166,14 +167,13 @@ async def main(page: ft.Page):
 
     identity = crypto.Identity(settings["key"])
     node = LanNode(settings["id"], settings["name"], identity, load_json(TRUST, {}))
-    node.recv_dir = str(FILES_DIR)
+    node.recv_dir = str(TEMP_DIR)
     sharer = ft.Share()
     launcher = ft.UrlLauncher()
     incoming: dict[str, dict] = {}            # msg_id -> {"done", "total", "name"} while receiving
     if ON_ANDROID:
         installer.cleanup()
     history = History()
-    names: dict[str, str] = load_json(DATA_DIR / "names.json", {})   # last known peer names
     unread: dict[str, int] = {}
     state = {"chat": None}                     # chat open right now (None = people list)
     picker = ft.FilePicker()
@@ -183,16 +183,7 @@ async def main(page: ft.Page):
         if pid == ALL:
             return "Everyone"
         p = node.peers.get(pid)
-        return p.name if p else names.get(pid, "Unknown")
-
-    def remember_names():
-        changed = False
-        for pid, p in node.peers.items():
-            if names.get(pid) != p.name:
-                names[pid] = p.name
-                changed = True
-        if changed:
-            save_json(DATA_DIR / "names.json", names)
+        return p.name if p else node.trust.get(pid, {}).get("name") or "Unknown"
 
     def toast(text: str):
         page.show_dialog(ft.SnackBar(ft.Text(text), duration=2500))
@@ -210,10 +201,8 @@ async def main(page: ft.Page):
     my_info = ft.Text(size=12, color=ft.Colors.ON_SURFACE_VARIANT)
 
     def refresh_people():
-        remember_names()
         my_info.value = f"You: {node.my_name}  •  {local_ip()}"
         online = sorted([p for p in node.peers.values() if p.online], key=lambda p: p.name.lower())
-        offline_ids = [pid for pid in names if pid not in {p.id for p in online} and history.get(pid)]
 
         def tile(pid, title, subtitle, is_online, everyone=False):
             count = unread.get(pid, 0)
@@ -252,9 +241,6 @@ async def main(page: ft.Page):
         if online:
             items.append(section("Online"))
             items += [tile(p.id, p.name, f"{p.ip}  •  online", True) for p in online]
-        if offline_ids:
-            items.append(section("Offline"))
-            items += [tile(pid, names[pid], "offline", False) for pid in offline_ids]
         if not online:
             items.append(ft.Container(
                 ft.Column([
@@ -365,7 +351,8 @@ async def main(page: ft.Page):
             title=ft.Text("LAN Messenger"),
             content=ft.Text(f"Build {BUILD or 'dev'}\n\nShare messages, photos, videos and files over Wi-Fi. "
                             "No internet or server. Everything is end-to-end encrypted between verified devices.\n\n"
-                            f"Received files: {FILES_DIR}"),
+                            "Nothing is stored: messages disappear when you close the app, and files are "
+                            "saved only when you tap Save."),
             actions=[ft.TextButton("Check for updates",
                                    on_click=lambda e: (page.pop_dialog(),
                                                        page.run_task(updates.check, page, toast, launcher, True))),
@@ -429,17 +416,33 @@ async def main(page: ft.Page):
         except Exception as ex:
             toast(f"No app found to open this file ({type(ex).__name__})")
 
-    async def share_file(msg):
+    async def save_file(msg):
+        """Save a received file where the user chooses. Only then is it kept."""
         path = msg.get("file", "")
         if not path or not os.path.exists(path):
-            return toast("That file isn't on this device anymore")
+            return toast("That file is gone - files are only kept until the app closes")
+        name = msg.get("name") or Path(path).name
         try:
-            await sharer.share_files([ft.ShareFile(path=path, mime_type=mime_of(path), name=Path(path).name)])
-        except Exception:
-            if not ON_ANDROID and sys.platform.startswith("win"):
-                subprocess.Popen(["explorer", "/select,", path])   # show it in its folder
+            if ON_ANDROID:
+                if os.path.getsize(path) > 300 * 1024 * 1024:
+                    # very big videos: hand them to Android's share sheet ("Save to Files", Drive...)
+                    await sharer.share_files([ft.ShareFile(path=path, mime_type=mime_of(name), name=name)])
+                    return
+                data = await asyncio.to_thread(Path(path).read_bytes)
+                dest = await picker.save_file(file_name=name, src_bytes=data)
+                if not dest:
+                    return
             else:
-                toast(f"Saved in {Path(path).parent}")
+                dest = await picker.save_file(file_name=name, initial_directory=str(Path.home() / "Downloads"))
+                if not dest:
+                    return
+                await asyncio.to_thread(shutil.copyfile, path, dest)
+        except Exception as ex:
+            return toast(f"Couldn't save ({type(ex).__name__})")
+        msg["saved"] = True
+        toast(f"Saved {name}")
+        render_chat()
+        page.update()
 
     def bubble(msg) -> ft.Control:
         mine = msg["dir"] == "out"
@@ -461,7 +464,7 @@ async def main(page: ft.Page):
                 except OSError:
                     pass
             name = msg.get("name") or Path(fpath).name
-            info = human_size(msg.get("size", 0)) + ("" if exists else "  •  not on this device anymore")
+            info = human_size(msg.get("size", 0))
             parts.append(ft.Row([
                 ft.Icon(file_icon(name, msg["kind"]), size=30, color=ft.Colors.PRIMARY),
                 ft.Column([ft.Text(name, size=13, weight=ft.FontWeight.W_600, max_lines=2,
@@ -470,11 +473,12 @@ async def main(page: ft.Page):
             ], spacing=8, width=240))
             if msg.get("status") == "sending" and msg.get("progress") is not None:
                 parts.append(ft.ProgressBar(value=msg["progress"], width=240))
-            if exists:
+            if exists and not mine:
+                saved = msg.get("saved")
                 parts.append(ft.Row([
                     ft.TextButton("Open", icon=ft.Icons.OPEN_IN_NEW, on_click=lambda e, m=msg: open_file(m)),
-                    ft.TextButton("Share / Save", icon=ft.Icons.SHARE,
-                                  on_click=lambda e, m=msg: page.run_task(share_file, m)),
+                    ft.TextButton("Saved" if saved else "Save", icon=ft.Icons.CHECK if saved else ft.Icons.DOWNLOAD,
+                                  on_click=lambda e, m=msg: page.run_task(save_file, m)),
                 ], spacing=0, tight=True))
         meta = [ft.Text(fmt_time(msg["ts"]), size=10, color=ft.Colors.ON_SURFACE_VARIANT)]
         icon = status_icon(msg)
@@ -705,13 +709,6 @@ async def main(page: ft.Page):
             kind = kind_of(f.name)
             msg = {"id": uuid.uuid4().hex, "dir": "out", "kind": kind, "name": f.name, "size": size,
                    "file": f.path, "ts": time.time(), "status": "sending", "progress": 0.0}
-            if kind == "image" and size < 20_000_000:        # keep a copy so the photo stays in the chat
-                keep = unique_path(SENT_DIR, f.name)
-                try:
-                    await asyncio.to_thread(shutil.copyfile, f.path, keep)
-                    msg["file"] = msg["thumb"] = str(keep)
-                except OSError:
-                    pass
             history.add(chat, msg)
             if state["chat"] == chat:
                 chat_list.controls.append(bubble(msg))
@@ -743,7 +740,7 @@ async def main(page: ft.Page):
         incoming.pop(msg["id"], None)
         if header.get("type") == "file" and path:
             name = safe_name(str(header.get("filename") or "file"))
-            final = unique_path(FILES_DIR, name)
+            final = unique_path(TEMP_DIR, name)
             try:
                 os.replace(path, final)
             except OSError:
@@ -801,6 +798,7 @@ async def main(page: ft.Page):
 
     async def _shutdown(e=None):
         node.stop()
+        wipe_temp()
     page.on_close = _shutdown
 
     if first_run:
