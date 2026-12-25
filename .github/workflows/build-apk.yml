@@ -1,5 +1,9 @@
 name: Build APK
 
+# Every push to main builds a signed APK and publishes it as a GitHub Release.
+# The app checks the latest release on start and offers the update in-app.
+# Release notes = the commit message.
+
 on:
   push:
     branches: [main]
@@ -34,10 +38,26 @@ jobs:
             /opt/hostedtoolcache/CodeQL /usr/local/lib/node_modules /usr/share/swift || true
           df -h /
 
+      # The signing key lives in the repo's secrets, never in the code:
+      # ANDROID_KEYSTORE_B64 (the key file, base64) and ANDROID_KEYSTORE_PASSWORD.
+      - name: Load signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::Add the ANDROID_KEYSTORE_B64 and ANDROID_KEYSTORE_PASSWORD secrets (Settings > Secrets and variables > Actions)"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/keys"
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/keys/upload.jks"
+
       - name: Install Flet CLI
         run: pip install "flet[all]==1.1.4"
 
-      # Signed with the same key every build, so new APKs install over the old app.
+      - name: Stamp build number
+        run: echo "BUILD = ${{ github.run_number }}" > src/build_info.py
+
+      # Same key every build, so updates install over the old app (chats and keys are kept).
       # One APK per CPU type: arm64 for modern phones, armeabi-v7a for older 32-bit phones.
       - name: Build APK
         run: |
@@ -47,10 +67,10 @@ jobs:
           ls -la build/apk
         env:
           GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx3g -Dorg.gradle.workers.max=2"
-          FLET_ANDROID_SIGNING_KEY_STORE: ${{ github.workspace }}/android/upload.jks
+          FLET_ANDROID_SIGNING_KEY_STORE: ${{ runner.temp }}/keys/upload.jks
           FLET_ANDROID_SIGNING_KEY_ALIAS: upload
-          FLET_ANDROID_SIGNING_KEY_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'xG2WTbDE1QZyWrsDfQHuWpWH' }}
-          FLET_ANDROID_SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'xG2WTbDE1QZyWrsDfQHuWpWH' }}
+          FLET_ANDROID_SIGNING_KEY_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FLET_ANDROID_SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
 
       - name: Check APK signature
         run: |
@@ -60,9 +80,14 @@ jobs:
       - name: Publish release
         run: |
           TAG="build-${{ github.run_number }}"
+          git log -1 --pretty=%B | grep -v -E '^(Co-Authored-By|Claude-Session):' | sed '/^$/d' > notes.txt
           cp build/apk/*arm64-v8a*.apk "LanMessenger-${TAG}.apk"
           cp build/apk/*armeabi-v7a*.apk "LanMessenger-${TAG}-32bit-older-phones.apk"
           gh release create "$TAG" "LanMessenger-${TAG}.apk" "LanMessenger-${TAG}-32bit-older-phones.apk" \
-            --title "LAN Messenger ${TAG}" --latest --notes "Install LanMessenger-${TAG}.apk on your phone."
+            --title "LAN Messenger ${TAG}" --latest --notes-file notes.txt
         env:
           GH_TOKEN: ${{ github.token }}
+
+      - name: Remove signing key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"
