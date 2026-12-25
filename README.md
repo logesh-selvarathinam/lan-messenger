@@ -34,7 +34,7 @@ No internet, no server and no account. Everything goes straight from one device 
 
 ## Run on Windows
 1. Download `LanMessenger-build-N-windows.zip` from **Releases**.
-2. Unzip it anywhere (e.g. Documents) and double-click `lan_messenger.exe`.
+2. Unzip it anywhere (e.g. Documents) and double-click `lan-messenger.exe`.
 3. When Windows Firewall asks, allow **Private networks**.
 
 Or run from source: `pip install -r requirements.txt` then `python src/main.py`.
