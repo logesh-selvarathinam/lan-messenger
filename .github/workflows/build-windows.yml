@@ -1,4 +1,4 @@
-name: Build Windows app
+name: Build Windows app (installer test)
 
 # Builds the Windows PC version and adds it to a release as ONE setup file:
 #   LanMessenger-Setup-<tag>.exe  (installs everything, shortcuts, firewall rule; in-app updates)
@@ -7,7 +7,7 @@ name: Build Windows app
 
 on:
   push:
-    branches: [build-windows]
+    branches: [installer-test]
   workflow_call:
     inputs:
       tag:
@@ -37,8 +37,10 @@ jobs:
 
       - name: Which release
         run: |
-          TAG="${{ inputs.tag }}"
-          if [ -z "$TAG" ]; then TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName); fi
+          TAG="installer-test-0"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --target installer-test \
+              --title "Installer test (ignore)" --notes "Test build of the Windows setup file. Not an app update."
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           echo "BUILD = ${TAG##*-}" > src/build_info.py
           cat src/build_info.py
@@ -46,7 +48,7 @@ jobs:
       - name: Install Flet CLI
         run: pip install "flet[all]==1.1.4"
 
-      - name: Build Windows app
+      - name: Build Windows app (installer test)
         run: |
           flet build windows --yes --verbose --build-number "${TAG##*-}"
           ls -la build/windows
