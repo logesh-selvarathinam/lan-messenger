@@ -35,7 +35,8 @@ HELLO_EVERY = 5          # seconds between "I'm here" broadcasts
 OFFLINE_AFTER = 16       # seconds without hello -> peer is offline
 MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024   # 2 GB per file
 CHUNK = 1024 * 1024                      # files travel in 1 MB encrypted chunks
-MAX_CLOCK_SKEW = 15 * 60  # seconds; older/newer sealed messages are refused (anti-replay)
+MAX_CLOCK_SKEW = 24 * 3600  # seconds; much older/newer sealed messages are refused (anti-replay)
+                            # (generous, so devices whose clocks are a bit off still work)
 CONNECT_TIMEOUT = 5
 
 # replies on the TCP connection
@@ -310,13 +311,14 @@ class LanNode:
             await writer.drain()
             ack = await asyncio.wait_for(reader.readexactly(2), 20)
             if ack != R_GO:
-                return {R_OK: "ok", R_NOT_TRUSTED: "untrusted", R_KEY_MISMATCH: "key_changed"}.get(ack, "rejected")
+                return {R_NOT_TRUSTED: "untrusted", R_KEY_MISMATCH: "key_changed"}.get(ack, "rejected")
             if size:
                 f = open(src, "rb") if isinstance(src, str) else None
                 done, index = 0, 0
                 while done < size:
                     chunk = f.read(CHUNK) if f else src[done:done + CHUNK]
-                    if not chunk:
+                    if not chunk:                      # file got shorter while sending
+                        self.last_error = "The file changed while it was being sent"
                         return "rejected"
                     aad = header + msg_id.encode() + struct.pack(">Q", index)
                     sealed = crypto.seal(cipher, chunk, aad)
@@ -327,7 +329,18 @@ class LanNode:
                     if progress:
                         progress(done, size)
             ack = await asyncio.wait_for(reader.readexactly(2), 120)
-            return "ok" if ack == R_OK else "rejected"
+            if ack != R_OK:
+                return "rejected"
+            # the receipt is sealed with our shared key: only the real device can make it
+            (rlen,) = struct.unpack(">I", await asyncio.wait_for(reader.readexactly(4), 20))
+            if rlen > 256:
+                return "rejected"
+            receipt = crypto.open_sealed(cipher, await asyncio.wait_for(reader.readexactly(rlen), 20),
+                                         b"receipt" + header)
+            if receipt != msg_id.encode():
+                self.last_error = f"{peer.ip} sent a receipt that isn't from {peer.name}"
+                return "rejected"
+            return "ok"
         except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError) as ex:
             self.last_error = f"Connection to {peer.ip} dropped ({type(ex).__name__})"
             return "offline"
@@ -413,10 +426,15 @@ class LanNode:
                         f.write(chunk)
                         done += len(chunk)
                         index += 1
-                        self.on_progress(pid, msg_id, done, size)
-                path, tmp = tmp, None
-            writer.write(R_OK)
+                        try:
+                            self.on_progress(pid, msg_id, done, size)
+                        except Exception:
+                            pass                                # a UI hiccup must not kill the transfer
+            receipt = crypto.seal(cipher, str(inner["msg_id"]).encode(), b"receipt" + hbytes)
+            writer.write(R_OK + struct.pack(">I", len(receipt)) + receipt)
             await writer.drain()
+            if size:
+                path, tmp = tmp, None
             result = (pid, inner, path)
         except Exception:
             return

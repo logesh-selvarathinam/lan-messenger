@@ -186,7 +186,10 @@ async def main(page: ft.Page):
         return p.name if p else node.trust.get(pid, {}).get("name") or "Unknown"
 
     def toast(text: str):
-        page.show_dialog(ft.SnackBar(ft.Text(text), duration=2500))
+        # floats above the message box (bottom margin), so it never blocks typing or the Send button
+        page.show_dialog(ft.SnackBar(ft.Text(text), duration=3000, behavior=ft.SnackBarBehavior.FLOATING,
+                                     margin=ft.Margin.only(left=12, right=12, bottom=80),
+                                     dismiss_direction=ft.DismissDirection.HORIZONTAL))
 
     def avatar(name: str, online: bool, everyone=False):
         return ft.CircleAvatar(
@@ -241,7 +244,13 @@ async def main(page: ft.Page):
         if online:
             items.append(section("Online"))
             items += [tile(p.id, p.name, f"{p.ip}  •  online", True) for p in online]
-        if not online:
+        # devices that went offline but have messages in this session stay listed until the app closes
+        gone = sorted([p for p in node.peers.values() if not p.online and history.get(p.id)],
+                      key=lambda p: p.name.lower())
+        if gone:
+            items.append(section("Offline"))
+            items += [tile(p.id, p.name, "offline", False) for p in gone]
+        if not online and not gone:
             items.append(ft.Container(
                 ft.Column([
                     ft.Icon(ft.Icons.WIFI_FIND, size=48, color=ft.Colors.ON_SURFACE_VARIANT),
