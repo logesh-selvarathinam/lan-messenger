@@ -1,6 +1,7 @@
 name: Build Windows app
 
-# Builds the Windows PC version and adds it to a release as LanMessenger-<tag>-windows.zip.
+# Builds the Windows PC version and adds it to a release as ONE setup file:
+#   LanMessenger-Setup-<tag>.exe  (installs everything, shortcuts, firewall rule; in-app updates)
 # Runs automatically after each APK release, or by pushing to the build-windows branch
 # (adds the PC version to the latest release).
 
@@ -50,9 +51,17 @@ jobs:
           flet build windows --yes --verbose --build-number "${TAG##*-}"
           ls -la build/windows
 
-      - name: Zip
-        shell: pwsh
-        run: Compress-Archive -Path build/windows/* -DestinationPath "LanMessenger-$env:TAG-windows.zip"
+      - name: Make the setup file (Inno Setup)
+        run: |
+          ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          if [ ! -f "$ISCC" ]; then choco install innosetup -y --no-progress; fi
+          "$ISCC" //DAppBuild="${TAG##*-}" installer/lan-messenger.iss
+          ls -la dist
 
       - name: Add to release
-        run: gh release upload "$TAG" "LanMessenger-$TAG-windows.zip" --clobber --repo "$GITHUB_REPOSITORY"
+        run: |
+          # replace older PC files on this release with the setup file
+          for old in $(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep -i -E 'windows\.zip$|setup.*\.exe$' || true); do
+            gh release delete-asset "$TAG" "$old" --yes --repo "$GITHUB_REPOSITORY"
+          done
+          gh release upload "$TAG" "dist/LanMessenger-Setup-${TAG}.exe" --clobber --repo "$GITHUB_REPOSITORY"

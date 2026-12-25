@@ -3,13 +3,18 @@ In-app updates: the app asks GitHub for the newest release of this (public) repo
 If its build number is higher than ours, it offers to download the right APK with a
 progress bar and opens Android's own "Update" screen. Chat history and keys are kept,
 because every build is signed with the same key.
-On a PC it opens the release page in the browser instead.
+On a Windows PC it downloads the new setup file, runs it (it closes the app, installs and
+reopens it). If the app isn't installed with the setup file, it opens the release page instead.
 """
 
 import asyncio
 import json
+import os
 import platform
 import ssl
+import subprocess
+import sys
+import tempfile
 import urllib.request
 
 import flet as ft
@@ -49,6 +54,49 @@ def _is_32bit() -> bool:
     return m.startswith("arm") and "64" not in m
 
 
+ON_WINDOWS = sys.platform.startswith("win")
+
+
+def _installed_with_setup() -> bool:
+    """True when running from the installed app (it has an Inno Setup uninstaller next to it)."""
+    if not ON_WINDOWS:
+        return False
+    folders = {os.path.dirname(os.path.abspath(sys.executable))}
+    if sys.argv and sys.argv[0]:
+        folders.add(os.path.dirname(os.path.abspath(sys.argv[0])))
+    for env in ("ProgramFiles", "ProgramFiles(x86)"):
+        if os.environ.get(env):
+            folders.add(os.path.join(os.environ[env], "LAN Messenger"))
+    for folder in folders:
+        try:
+            if any(n.lower().startswith("unins") and n.lower().endswith(".exe") for n in os.listdir(folder)):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def _pick_setup(rel: dict):
+    for a in rel.get("assets", []):
+        if a.get("name", "").lower().endswith(".exe") and "setup" in a["name"].lower():
+            return a
+    return None
+
+
+def _download(url, path, progress):
+    req = urllib.request.Request(url, headers={"User-Agent": "LanMessenger-updater"})
+    with urllib.request.urlopen(req, timeout=60, context=_ctx()) as r, open(path, "wb") as f:
+        total = int(r.headers.get("Content-Length") or 0)
+        done = 0
+        while True:
+            chunk = r.read(256 * 1024)
+            if not chunk:
+                break
+            f.write(chunk)
+            done += len(chunk)
+            progress(done, total)
+
+
 def _pick_asset(rel: dict):
     apks = [a for a in rel.get("assets", []) if a.get("name", "").endswith(".apk")]
     want_32 = _is_32bit()
@@ -72,13 +120,15 @@ async def check(page: ft.Page, toast, launcher: ft.UrlLauncher, manual=False):
         if manual:
             toast(f"You're on the latest version (build {BUILD})")
         return
-    asset = _pick_asset(rel)
+    asset = _pick_setup(rel) if ON_WINDOWS else _pick_asset(rel)
     notes = [ln.strip("-* ").strip() for ln in (rel.get("body") or "").splitlines() if ln.strip()][:8]
 
     async def update(e):
         page.pop_dialog()
         if installer.available() and asset:
             await _install_in_app(page, toast, launcher, asset)
+        elif ON_WINDOWS and asset and _installed_with_setup():
+            await _install_windows(page, toast, launcher, asset)
         else:
             await launcher.launch_url(PAGE)
 
@@ -95,6 +145,53 @@ async def check(page: ft.Page, toast, launcher: ft.UrlLauncher, manual=False):
         content=ft.Column(body, tight=True, spacing=8, width=320, scroll=ft.ScrollMode.AUTO),
         actions=[ft.TextButton("Later", on_click=lambda e: page.pop_dialog()),
                  ft.FilledButton("Update now", icon=ft.Icons.DOWNLOAD, on_click=update)]))
+
+
+def _progress_dialog(page, title):
+    bar = ft.ProgressBar(value=0)
+    pct = ft.Text("0%", size=12)
+    state = {"cancel": False, "p": -1}
+    page.show_dialog(ft.AlertDialog(
+        modal=True, title=ft.Text(title),
+        content=ft.Column([ft.Text("Downloading the update…"), pct, bar], tight=True, spacing=10, width=300),
+        actions=[ft.TextButton("Cancel", on_click=lambda e: state.update(cancel=True))]))
+
+    def progress(done, total):
+        if state["cancel"]:
+            raise InterruptedError()
+        p = int(done * 100 / total) if total else 0
+        if p != state["p"]:
+            state["p"] = p
+            bar.value = p / 100 if total else None
+            pct.value = f"{p}%  •  {done / 1048576:.1f} / {total / 1048576:.1f} MB"
+            try:
+                page.update()
+            except Exception:
+                pass
+    return progress
+
+
+async def _install_windows(page, toast, launcher, asset):
+    progress = _progress_dialog(page, "Updating LAN Messenger")
+    path = os.path.join(tempfile.gettempdir(), asset["name"])
+    try:
+        await asyncio.to_thread(_download, asset["browser_download_url"], path, progress)
+    except InterruptedError:
+        page.pop_dialog()
+        return
+    except Exception:
+        page.pop_dialog()
+        toast("Download failed. Opening the download page instead.")
+        await launcher.launch_url(PAGE)
+        return
+    page.pop_dialog()
+    page.show_dialog(ft.AlertDialog(modal=True, title=ft.Text("Installing…"),
+                                    content=ft.Text("LAN Messenger will close and reopen in a moment.")))
+    page.update()
+    # /SILENT shows only a progress window; Windows asks once for permission (admin).
+    subprocess.Popen([path, "/SILENT", "/SP-", "/NOCANCEL", "/CLOSEAPPLICATIONS"], close_fds=True)
+    await asyncio.sleep(2)
+    os._exit(0)                      # leave so the installer can replace the files
 
 
 async def _install_in_app(page, toast, launcher, asset):
